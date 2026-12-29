@@ -1,0 +1,12 @@
+- id: export-after-fails
+  description: 一小時內登入失敗三次以上，接著匯出資料
+  tags: [security]
+  message: acme.AuditEvent
+  group_by: msg.user_id
+  let:
+    recent_fails: prev.filter(p, p.type == "LOGIN_FAIL" && p.ts >= now() - 1h)
+  when: last.type == "EXPORT" && recent_fails.count() >= 3
+  emit:
+    fails: recent_fails.count()
+    megabytes: round(last.bytes_out / 1000000, 1)
+  evidence: recent_fails

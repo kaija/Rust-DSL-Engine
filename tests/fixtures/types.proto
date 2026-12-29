@@ -1,0 +1,71 @@
+// 每一種 protobuf 欄位型別，用來測試 §6.2 的對應。
+syntax = "proto3";
+package acme.types;
+
+import "google/protobuf/any.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/wrappers.proto";
+
+enum Color {
+  COLOR_UNSPECIFIED = 0;
+  RED = 1;
+  BLUE = 2;
+}
+
+message Inner {
+  int32 n = 1;
+}
+
+message All {
+  bool v_bool = 1;
+  int32 v_int32 = 2;
+  int64 v_int64 = 3;
+  sint32 v_sint32 = 4;
+  sint64 v_sint64 = 5;
+  sfixed32 v_sfixed32 = 6;
+  sfixed64 v_sfixed64 = 7;
+  uint32 v_uint32 = 8;
+  uint64 v_uint64 = 9;
+  fixed32 v_fixed32 = 10;
+  fixed64 v_fixed64 = 11;
+  float v_float = 12;
+  double v_double = 13;
+  string v_string = 14;
+  bytes v_bytes = 15;
+  Color v_color = 16;
+  google.protobuf.Timestamp v_time = 17;
+  google.protobuf.Duration v_span = 18;
+
+  google.protobuf.BoolValue w_bool = 20;
+  google.protobuf.Int32Value w_int32 = 21;
+  google.protobuf.Int64Value w_int64 = 22;
+  google.protobuf.UInt32Value w_uint32 = 23;
+  google.protobuf.UInt64Value w_uint64 = 24;
+  google.protobuf.FloatValue w_float = 25;
+  google.protobuf.DoubleValue w_double = 26;
+  google.protobuf.StringValue w_string = 27;
+  google.protobuf.BytesValue w_bytes = 28;
+
+  optional int32 o_int = 30;
+  optional string o_string = 31;
+  oneof choice {
+    int64 c_int = 32;
+    string c_string = 33;
+    Inner c_inner = 34;
+  }
+
+  repeated int32 numbers = 40;
+  repeated Color colors = 41;
+  repeated Inner inners = 42;
+  map<string, int32> by_string = 43;
+  map<int64, string> by_int = 44;
+  map<uint32, Inner> by_uint = 45;
+  map<bool, string> by_bool = 46;
+
+  Inner inner = 50;
+  All child = 51;
+  google.protobuf.Struct any_struct = 52;
+  google.protobuf.Any any_message = 53;
+}

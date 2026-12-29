@@ -1,0 +1,16 @@
+// proto2 的自訂預設值。
+syntax = "proto2";
+package acme.types;
+
+enum Level {
+  LOW = 5;
+  HIGH = 1;
+}
+
+message Legacy {
+  optional int32 retries = 1 [default = 3];
+  optional string region = 2 [default = "tw"];
+  optional Level level = 3 [default = HIGH];
+  optional Level plain = 4;
+  optional Legacy child = 5;
+}

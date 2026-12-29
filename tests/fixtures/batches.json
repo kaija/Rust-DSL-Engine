@@ -1,0 +1,83 @@
+[
+  {
+    "name": "登入失敗四次後匯出",
+    "message": "acme.AuditEvent",
+    "hits": ["export-after-fails", "busy-company"],
+    "records": [
+      { "companyId": "c-1", "userId": "u-42", "type": "LOGIN_FAIL", "ts": "2026-03-01T11:10:00Z" },
+      { "companyId": "c-1", "userId": "u-7",  "type": "LOGIN_FAIL", "ts": "2026-03-01T11:11:00Z" },
+      { "companyId": "c-1", "userId": "u-42", "type": "LOGIN_FAIL", "ts": "2026-03-01T11:12:00Z" },
+      { "companyId": "c-1", "userId": "u-42", "type": "LOGIN_FAIL", "ts": "2026-03-01T11:13:00Z" },
+      { "companyId": "c-2", "userId": "u-42", "type": "LOGIN_FAIL", "ts": "2026-03-01T11:14:00Z" },
+      { "companyId": "c-1", "userId": "u-42", "type": "LOGIN_FAIL", "ts": "2026-03-01T11:15:00Z" },
+      { "companyId": "c-1", "userId": "u-42", "type": "EXPORT",     "ts": "2026-03-01T11:16:00Z" }
+    ]
+  },
+  {
+    "name": "u-5 連續失敗三次，中間夾了別人的成功登入",
+    "message": "acme.AuditEvent",
+    "hits": ["three-fails-in-a-row"],
+    "records": [
+      { "userId": "u-5", "type": "LOGIN_OK" },
+      { "userId": "u-5", "type": "LOGIN_FAIL" },
+      { "userId": "u-5", "type": "LOGIN_FAIL" },
+      { "userId": "u-6", "type": "LOGIN_OK" },
+      { "userId": "u-5", "type": "LOGIN_FAIL" }
+    ]
+  },
+  {
+    "name": "u-5 只有兩筆紀錄，不算連續三次",
+    "message": "acme.AuditEvent",
+    "hits": [],
+    "records": [
+      { "userId": "u-5", "type": "LOGIN_FAIL" },
+      { "userId": "u-5", "type": "LOGIN_FAIL" }
+    ]
+  },
+  {
+    "name": "四十分鐘內從台灣與德國登入",
+    "message": "acme.AuditEvent",
+    "hits": ["impossible-travel"],
+    "records": [
+      { "userId": "u-9", "type": "LOGIN_OK", "ts": "2026-03-01T10:00:00Z", "geo": { "country": "TW" } },
+      { "userId": "u-9", "type": "EXPORT",   "ts": "2026-03-01T10:05:00Z" },
+      { "userId": "u-9", "type": "LOGIN_OK", "ts": "2026-03-01T10:40:00Z", "geo": { "country": "DE" } }
+    ]
+  },
+  {
+    "name": "UTC 週五傍晚匯出，台北已經是週六凌晨",
+    "message": "acme.AuditEvent",
+    "hits": ["off-hours-export"],
+    "records": [
+      { "userId": "u-3", "type": "EXPORT", "ts": "2026-02-27T15:50:00Z", "bytesOut": "2000000" },
+      { "userId": "u-3", "type": "EXPORT", "ts": "2026-02-27T16:10:00Z", "bytesOut": "3000000" },
+      { "userId": "u-3", "type": "EXPORT", "ts": "2026-02-27T17:30:00Z", "bytesOut": "734560000" }
+    ]
+  },
+  {
+    "name": "UTC 週五凌晨匯出，台北是上班時間",
+    "message": "acme.AuditEvent",
+    "hits": [],
+    "records": [
+      { "userId": "u-3", "type": "EXPORT", "ts": "2026-02-27T01:30:00Z", "bytesOut": "734560000" }
+    ]
+  },
+  {
+    "name": "訂單金額暴增",
+    "message": "acme.Order",
+    "hits": ["order-spike"],
+    "records": [
+      { "companyId": "c-1", "userId": "u-1", "amount": 100, "country": "TW" },
+      { "companyId": "c-1", "userId": "u-1", "amount": 120, "country": "TW" },
+      { "companyId": "c-1", "userId": "u-1", "amount": 80,  "country": "JP" },
+      { "companyId": "c-1", "userId": "u-1", "amount": 900, "country": "TW",
+        "items": [{ "sku": "GIFT-100", "qty": 9 }, { "sku": "CABLE", "qty": 1 }] }
+    ]
+  },
+  {
+    "name": "Ping 沒有 company_id，讀到空字串，不命中",
+    "message": "acme.Ping",
+    "hits": [],
+    "records": [{ "host": "a" }, { "host": "a" }, { "host": "a" }, { "host": "a" }, { "host": "a" }]
+  }
+]

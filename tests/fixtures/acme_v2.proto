@@ -1,0 +1,10 @@
+// `acme.proto` 之後的版本：`score` 改成字串，並多了 `risk_level`。
+syntax = "proto3";
+package acme;
+
+message AuditEvent {
+  string company_id = 1;
+  string user_id = 2;
+  string score = 7;
+  int32 risk_level = 12;
+}

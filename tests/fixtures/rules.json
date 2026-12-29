@@ -1,0 +1,83 @@
+[
+  {
+    "id": "export-after-fails",
+    "description": "一小時內多次登入失敗後匯出資料",
+    "tags": ["security", "ato"],
+    "message": "acme.AuditEvent",
+    "group_by": ["msg.company_id", "msg.user_id"],
+    "let": {
+      "recent_fails": "prev.filter(p, p.type == \"LOGIN_FAIL\" && p.ts >= now() - 1h)"
+    },
+    "when": "last.type == \"EXPORT\" && recent_fails.count() > 3",
+    "emit": {
+      "level": "bucket(fails, [5, 10], [\"low\", \"mid\", \"high\"])",
+      "fails": "recent_fails.count()"
+    },
+    "evidence": "recent_fails"
+  },
+  {
+    "id": "three-fails-in-a-row",
+    "description": "最後三筆都是登入失敗",
+    "tags": ["security"],
+    "message": "acme.AuditEvent",
+    "group_by": "msg.user_id",
+    "let": { "last_three": "records.tail(3)" },
+    "when": "last_three.count() == 3 && last_three.all(r, r.type == \"LOGIN_FAIL\")",
+    "evidence": "last_three"
+  },
+  {
+    "id": "impossible-travel",
+    "description": "兩小時內從不同國家登入",
+    "tags": ["security"],
+    "message": "acme.AuditEvent",
+    "group_by": "msg.user_id",
+    "when": "last.type == \"LOGIN_OK\" && has(last.geo.country)\n  && prev.any(p, has(p.geo.country) && p.geo.country != last.geo.country && last.ts - p.ts < 2h)",
+    "emit": {
+      "countries": "records.filter(r, has(r.geo.country)).unique(r, r.geo.country)",
+      "gap": "last.ts - prev.last().ts"
+    }
+  },
+  {
+    "id": "order-spike",
+    "description": "金額超過過去平均的三倍",
+    "tags": ["fraud"],
+    "message": "acme.Order",
+    "group_by": ["msg.company_id", "msg.user_id"],
+    "let": { "average": "prev.avg(p, p.amount)" },
+    "when": "prev.count() >= 3 && last.amount > average * 3",
+    "emit": {
+      "average": "average",
+      "ratio": "round(last.amount / average, 2)",
+      "top_country": "records.top(r, r.country, 1).first()",
+      "skus": "last.items.map(i, i.sku)",
+      "gift_cards": "last.items.count(i, i.sku.matches(r\"^GIFT-\\d+$\"))"
+    },
+    "evidence": "records"
+  },
+  {
+    "id": "off-hours-export",
+    "description": "台北時間的下班時段或週末大量匯出",
+    "tags": ["security"],
+    "message": "acme.AuditEvent",
+    "group_by": "msg.user_id",
+    "let": {
+      "zone": "\"Asia/Taipei\"",
+      "local_hour": "hour(last.ts, zone)",
+      "off_hours": "local_hour < 8 || local_hour >= 20 || weekday(last.ts, zone) >= 6"
+    },
+    "when": "last.type == \"EXPORT\" && last.bytes_out >= 1000000 && off_hours",
+    "emit": {
+      "local_time": "format(last.ts, \"%Y-%m-%d %H:%M\", zone)",
+      "megabytes": "round(last.bytes_out / 1000000, 1)",
+      "size": "bucket(megabytes, [100, 1000], [\"small\", \"large\", \"huge\"])",
+      "exports_today": "records.count(r, r.type == \"EXPORT\" && r.ts >= date(last.ts, zone))"
+    }
+  },
+  {
+    "id": "busy-company",
+    "description": "沒寫 message：套用到所有有登記的型別",
+    "group_by": "msg.company_id",
+    "when": "last.company_id != \"\" && records.count() >= 5",
+    "emit": { "users": "records.unique(r, r.user_id).count()" }
+  }
+]

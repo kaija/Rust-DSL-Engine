@@ -1,0 +1,103 @@
+[package]
+name = "protorule"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+description = "Typed rule DSL for matching batches of protobuf messages"
+publish = false
+include = [
+    "/src",
+    "/examples",
+    "/tests/fixtures/acme.proto",
+    "/docs/BENCHMARK.md",
+    "/docs/DESIGN.md",
+    "/docs/LANGUAGE.md",
+    "/docs/MIGRATION.md",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE",
+]
+
+[features]
+default = ["prost-reflect"]
+prost-reflect = ["dep:prost", "dep:prost-reflect"]
+
+[dependencies]
+arc-swap = "1"
+jiff = "1"
+prost = { version = "0.14", optional = true }
+prost-reflect = { version = "0.16", optional = true }
+regex = "1"
+serde = { version = "1", features = ["derive", "rc"] }
+thiserror = "2"
+
+[dev-dependencies]
+criterion = "0.8"
+prost-reflect = { version = "0.16", features = ["serde"] }
+proptest = "1"
+protox = "0.10"
+serde_json = "1"
+serde_yaml_ng = "0.10"
+
+# 只有 benches/ 的 criterion benchmark，libtest 看不懂它的參數
+[lib]
+bench = false
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "warn"
+panic = "warn"
+
+[[test]]
+name = "engine"
+required-features = ["prost-reflect"]
+
+[[test]]
+name = "explain"
+required-features = ["prost-reflect"]
+
+[[test]]
+name = "reload"
+required-features = ["prost-reflect"]
+
+[[test]]
+name = "fixtures"
+required-features = ["prost-reflect"]
+
+[[test]]
+name = "prost_backend"
+required-features = ["prost-reflect"]
+
+[[test]]
+name = "semantics"
+required-features = ["prost-reflect"]
+
+[[test]]
+name = "compile_errors"
+required-features = ["prost-reflect"]
+
+[[test]]
+name = "docs"
+required-features = ["prost-reflect"]
+
+[[example]]
+name = "quickstart"
+required-features = ["prost-reflect"]
+
+[[example]]
+name = "custom_function"
+required-features = ["prost-reflect"]
+
+[[example]]
+name = "hot_reload"
+required-features = ["prost-reflect"]
+
+[[bench]]
+name = "eval"
+harness = false
+required-features = ["prost-reflect"]
