@@ -130,7 +130,7 @@ tests/              整合測試與 proto fixtures
 benches/  examples/
 ```
 
-相依方向：`syntax` 只依賴 `error`；`check` 依賴 `syntax`、`schema`、`functions`；`eval` 只認 IR，不認 AST（只共用運算子與位置的型別）；只有 `record/prost.rs` 使用 `prost_reflect`，例外是 `Schema` 會保存原本的 `DescriptorPool` 供解碼使用。
+相依方向：`syntax` 只依賴 `error`；`check` 依賴 `syntax`、`schema`、`functions`；`eval` 只認 IR，不認 AST（只共用運算子與位置的型別）；只有 `record/prost.rs` 與 `record/prost/` 使用 `prost_reflect`，例外是 `FieldDef` 與 `Schema` 會保存讀取和解碼用的 descriptor。
 
 ### 3.3 相依套件
 
@@ -999,7 +999,11 @@ root type 必須明確登記。`DescriptorPool` 通常含有大量巢狀型別�
 
 **prost 後端的實作要點**（皆已用原型驗證）：
 
-- 欄位以編號存取：先 `has_field_by_number`，再 `get_field_by_number`；已設定的欄位一定得到 `Cow::Borrowed`。
+- 欄位以編號存取。建立 schema 時就把 `FieldDescriptor` 存進 `FieldDef`，讀取時直接使用；已設定的欄位一定得到 `Cow::Borrowed`。
+- 讀取時不使用 `*_by_number`：它每次都複製 descriptor，會改動 `DescriptorPool` 共用的引用計數，多執行緒時互相等待，共用一個引擎反而比單執行緒慢。`cargo bench` 的 `eval_shared_100` 與 `decode_shared_100` 用來發現這種問題。
+- 解碼時的複製發生在 prost-reflect 內部，無法避免，所以每個執行緒各用一份內容相同的 `DescriptorPool`：第一次解碼時建立，只包含 root type 引用到的 proto 檔，最多和 CPU 核心數一樣多份。型別引用到 `google.protobuf.Any` 或有 extension 時，只留一部分會改變結果，仍共用原本的一份。
+- `DynamicMessage` 的 `==` 也會比較 descriptor 是不是同一份，因此不同執行緒解碼的 message 內容相同也不相等。引擎只比對型別名稱，不受影響。
+- prost-reflect 的 descriptor 遇到遞迴型別，印出時會無限遞迴，所以 `Schema` 與 `FieldDef` 的 `Debug` 省略它。
 - `descriptor()` 回傳 owned 值，無法借出 `&str`，所以 `type_name` 回傳 `Cow`，並覆寫 `is_type`。
 - 轉換時同時比對 `Type` 與實際的 `prost_reflect::Value`，不符回 `RecordError`，不可 panic。這是 hot reload 的必要條件，見 §15.4。
 - `MapKey` 區分 I32／I64 與 U32／U64，`Type` 不區分。查詢 Int key 時要兩種寬度都試。
@@ -1090,7 +1094,7 @@ let result = rules.eval(&batch, &EvalOptions::new().tz_name("Asia/Taipei")?)?;
 
 `reload_with` 沿用原本的函數與上限，只替換 schema；成功後，之後的 `reload` 也使用新的 schema。編譯完成前，求值一律使用舊快照，不會等待。自訂函數在編譯時 panic 會往上傳，但不影響現行快照，也不影響之後的 reload。
 
-schema 替換後，可能還有用**舊 schema 解碼**的 message 送進來。欄位以編號存取，型別沒變就照常運作；型別改變時，用到該欄位的規則回報 Record 錯誤，不會誤讀。要完全避免，就像 §15.3 的範例，用同一份 snapshot 解碼並求值。
+schema 替換後，可能還有用**舊 schema 解碼**的 message 送進來。欄位以編號存取，型別沒變就照常運作，欄位有沒有 presence 以新的 schema 為準；型別改變時，用到該欄位的規則回報 Record 錯誤，不會誤讀。要完全避免，就像 §15.3 的範例，用同一份 snapshot 解碼並求值。
 
 ---
 
@@ -1247,13 +1251,12 @@ cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings &&
 
 依 [BENCHMARK.md](BENCHMARK.md) 的結果，建議順序：
 
-1. prost 後端讀欄位只查一次（目前先查有沒有設定，再取值）。
-2. 相同 `group_by` 的規則共用分組。
-3. 相同子運算式只算一次。
-4. 以 `last` 的等值條件建立索引，略過不可能命中的規則。
-5. 從原始 bytes 只解碼用到的欄位（新增一個 `Record` 實作）。
+1. 相同 `group_by` 的規則共用分組。
+2. 相同子運算式只算一次。
+3. 以 `last` 的等值條件建立索引，略過不可能命中的規則。
+4. 從原始 bytes 只解碼用到的欄位（新增一個 `Record` 實作）。
 
-batch 通常只有幾筆時，第 4 項應排第一；許多規則的聚合完全相同時，第 3 項應排第一。
+batch 通常只有幾筆時，第 3 項應排第一；許多規則的聚合完全相同時，第 2 項應排第一。
 
 ### 18.3 其他
 

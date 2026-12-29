@@ -7,6 +7,8 @@ pub(crate) mod testing;
 
 #[cfg(feature = "prost-reflect")]
 pub use self::prost::DecodeError;
+#[cfg(feature = "prost-reflect")]
+pub(crate) use self::prost::DecodePools;
 
 use std::{borrow::Cow, fmt};
 

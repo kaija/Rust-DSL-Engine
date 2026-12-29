@@ -1,8 +1,13 @@
 //! prost-reflect 後端。
 
+mod pools;
+
 use std::{
     borrow::Cow,
     collections::{BTreeSet, HashMap},
+    num::NonZero,
+    sync::{Arc, LazyLock},
+    thread,
 };
 
 use jiff::{SignedDuration, Timestamp};
@@ -11,10 +16,11 @@ use prost_reflect::{
     MessageDescriptor, ReflectMessage, Value as Proto,
 };
 
+pub(crate) use self::pools::DecodePools;
 use super::{ListAccess, MapAccess, Record, RecordError};
 use crate::{
     engine::RuleSet,
-    schema::{FieldDef, Schema, SchemaBuilder, SchemaError, Type},
+    schema::{FieldDef, Opaque, Schema, SchemaBuilder, SchemaError, Type},
     value::{ListRef, MapRef, MessageRef, OwnedValue, Value},
 };
 
@@ -32,7 +38,8 @@ impl Schema {
             collector.builder = collector.builder.root(root);
         }
         let mut schema = collector.builder.build()?;
-        schema.pool = Some(pool);
+        let threads = thread::available_parallelism().map_or(1, NonZero::get);
+        schema.pools = Some(Opaque(Arc::new(DecodePools::new(pool, &schema, threads))));
         Ok(schema)
     }
 }
@@ -61,13 +68,20 @@ impl RuleSet {
     /// 用這份規則集的 schema 解碼一個 root type 的 message。
     ///
     /// 用同一份 [`RuleSet`] 解碼並求值，就不會受到 schema 更新影響。
+    ///
+    /// 每個執行緒各用一份 descriptor，同時解碼才不會互相等待。執行緒第一次解碼時會建立自己的一份，
+    /// 只包含 root type 引用到的 proto 檔，最多和 CPU 核心數一樣多份。型別引用到
+    /// `google.protobuf.Any` 或有 extension 時，仍共用傳入的 `DescriptorPool`。
+    ///
+    /// `DynamicMessage` 的 `==` 也會比較 descriptor 是不是同一份，所以不同執行緒解碼的 message，
+    /// 或自己用原本的 `DescriptorPool` 建立的 message，內容相同也不相等。
     pub fn decode(&self, type_name: &str, bytes: &[u8]) -> Result<DynamicMessage, DecodeError> {
         let schema = &self.env.schema;
-        let pool = schema.pool.as_ref().ok_or(DecodeError::NoDescriptorPool)?;
+        let Opaque(pools) = schema.pools.as_ref().ok_or(DecodeError::NoDescriptorPool)?;
         let descriptor = schema
             .roots()
             .any(|root| root == type_name)
-            .then(|| pool.get_message_by_name(type_name))
+            .then(|| pools.current().get_message_by_name(type_name))
             .flatten()
             .ok_or_else(|| DecodeError::UnknownMessageType(type_name.to_owned()))?;
         DynamicMessage::decode(descriptor, bytes)
@@ -127,6 +141,7 @@ impl Collector {
             ty,
             has_presence: field.supports_presence(),
             default: custom_default.then(|| scalar_to_owned(&field.default_value())).flatten(),
+            descriptor: Some(Opaque(field.clone())),
         }
     }
 
@@ -195,7 +210,9 @@ impl Record for DynamicMessage {
     }
 
     fn get<'a>(&'a self, field: &'a FieldDef) -> Result<Option<Value<'a>>, RecordError> {
-        set_field(self, field.number).map(|value| view(&field.name, &field.ty, value)).transpose()
+        set_field(self, field.number, field.descriptor.as_ref().map(|field| &field.0))
+            .map(|value| view(&field.name, &field.ty, value))
+            .transpose()
     }
 }
 
@@ -236,14 +253,48 @@ impl MapAccess for HashMap<MapKey, Proto> {
     }
 }
 
-/// 已設定的欄位。prost-reflect 對已設定的欄位一定回傳借用的值。
-fn set_field(message: &DynamicMessage, number: u32) -> Option<&Proto> {
-    if !message.has_field_by_number(number) {
+/// 已設定的欄位。
+///
+/// 複製任何 descriptor 都會改動整個 `DescriptorPool` 共用的引用計數，多個執行緒同時求值時
+/// 會互相等待，比單執行緒還慢。`*_by_number` 每次都會複製，所以盡量傳入 `known`。
+///
+/// message 可能是用舊 schema 解碼的，`known` 不一定屬於它的型別。prost-reflect 只用編號找值，
+/// 因此仍然讀得到；presence 以 `known` 為準，是不是預設值則看實際存的值。
+fn set_field<'a>(
+    message: &'a DynamicMessage,
+    number: u32,
+    known: Option<&FieldDescriptor>,
+) -> Option<&'a Proto> {
+    let Some(field) = known else {
+        return set_field(message, number, Some(&message.descriptor().get_field(number)?));
+    };
+    let has_presence = field.supports_presence();
+    // 沒有值時 `get_field` 會建立預設值，子 message 的預設值要複製 descriptor
+    if has_presence && !message.has_field(field) {
         return None;
     }
-    match message.get_field_by_number(number)? {
-        Cow::Borrowed(value) => Some(value),
-        Cow::Owned(_) => None,
+    match message.get_field(field) {
+        // 不用 `has_field` 檢查預設值：enum 欄位會因此複製 descriptor
+        Cow::Borrowed(value) if has_presence || !is_default(value) => Some(value),
+        _ => None,
+    }
+}
+
+/// 是否為沒有 presence 的欄位的預設值。這種 enum 欄位的預設成員編號一定是 0。
+fn is_default(value: &Proto) -> bool {
+    match value {
+        Proto::Bool(v) => !v,
+        Proto::I32(v) | Proto::EnumNumber(v) => *v == 0,
+        Proto::I64(v) => *v == 0,
+        Proto::U32(v) => *v == 0,
+        Proto::U64(v) => *v == 0,
+        Proto::F32(v) => *v == 0.0,
+        Proto::F64(v) => *v == 0.0,
+        Proto::String(v) => v.is_empty(),
+        Proto::Bytes(v) => v.is_empty(),
+        Proto::List(v) => v.is_empty(),
+        Proto::Map(v) => v.is_empty(),
+        Proto::Message(_) => false,
     }
 }
 
@@ -277,9 +328,9 @@ fn view<'a>(location: &str, ty: &'a Type, value: &'a Proto) -> Result<Value<'a>,
             }
             Value::Duration(SignedDuration::new(seconds, nanos))
         }
-        (_, Proto::Message(v)) if well_known(&v.type_name()).as_ref() == Some(ty) => {
+        (_, Proto::Message(v)) if well_known(v.descriptor().full_name()).as_ref() == Some(ty) => {
             // 包裝型別：外層有設定就算有值，內層未設定代表預設值
-            match set_field(v, 1) {
+            match well_known_part(v, 1) {
                 Some(inner) => view(location, ty, inner)?,
                 None => scalar_default(ty).ok_or_else(mismatch)?,
             }
@@ -289,9 +340,20 @@ fn view<'a>(location: &str, ty: &'a Type, value: &'a Proto) -> Result<Value<'a>,
 }
 
 fn seconds_and_nanos(message: &DynamicMessage) -> (i64, i32) {
-    let seconds = set_field(message, 1).and_then(Proto::as_i64).unwrap_or(0);
-    let nanos = set_field(message, 2).and_then(Proto::as_i32).unwrap_or(0);
+    let seconds = well_known_part(message, 1).and_then(Proto::as_i64).unwrap_or(0);
+    let nanos = well_known_part(message, 2).and_then(Proto::as_i32).unwrap_or(0);
     (seconds, nanos)
+}
+
+/// 讀取 [`well_known`] 型別的欄位：1 是 `seconds` 或包裝型別的 `value`，2 是 `nanos`。
+///
+/// 都沒有 presence，讀取又只看編號，所以共用 `Timestamp` 的 descriptor。
+fn well_known_part(message: &DynamicMessage, number: u32) -> Option<&Proto> {
+    static PARTS: LazyLock<Vec<FieldDescriptor>> = LazyLock::new(|| {
+        let timestamp = DescriptorPool::global().get_message_by_name("google.protobuf.Timestamp");
+        timestamp.iter().flat_map(MessageDescriptor::fields).collect()
+    });
+    set_field(message, number, PARTS.iter().find(|part| part.number() == number))
 }
 
 fn scalar_default(ty: &Type) -> Option<Value<'static>> {

@@ -88,12 +88,35 @@ pub struct FieldDef {
     pub has_presence: bool,
     /// proto2 自訂預設值；enum 以 `OwnedValue::Int` 表示編號
     pub default: Option<OwnedValue>,
+    /// 由 descriptor 建立時才有，讀取時不必再依編號查一次
+    #[cfg(feature = "prost-reflect")]
+    pub(crate) descriptor: Option<Opaque<prost_reflect::FieldDescriptor>>,
+}
+
+/// 印出時省略內容：prost-reflect 的 descriptor 遇到遞迴型別，印出時會無限遞迴。
+#[cfg(feature = "prost-reflect")]
+#[derive(Clone)]
+pub(crate) struct Opaque<T>(pub(crate) T);
+
+#[cfg(feature = "prost-reflect")]
+impl<T> fmt::Debug for Opaque<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("..")
+    }
 }
 
 impl FieldDef {
     /// 沒有 presence、沒有自訂預設值的欄位。
     pub fn new(name: &str, number: u32, ty: Type) -> Self {
-        Self { name: name.into(), number, ty, has_presence: false, default: None }
+        Self {
+            name: name.into(),
+            number,
+            ty,
+            has_presence: false,
+            default: None,
+            #[cfg(feature = "prost-reflect")]
+            descriptor: None,
+        }
     }
 
     /// 標記為有 presence。
@@ -213,7 +236,7 @@ pub struct Schema {
     enums: HashMap<Arc<str>, Arc<EnumDef>>,
     roots: Vec<Arc<str>>,
     #[cfg(feature = "prost-reflect")]
-    pub(crate) pool: Option<prost_reflect::DescriptorPool>,
+    pub(crate) pools: Option<Opaque<Arc<crate::record::DecodePools>>>,
 }
 
 impl Schema {
@@ -326,7 +349,7 @@ impl SchemaBuilder {
             enums,
             roots: self.roots,
             #[cfg(feature = "prost-reflect")]
-            pool: None,
+            pools: None,
         };
         for message in schema.messages.values() {
             for field in message.fields() {

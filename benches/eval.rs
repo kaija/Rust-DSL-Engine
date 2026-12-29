@@ -1,9 +1,14 @@
-//! 300 條規則對不同大小 batch 的解碼、求值與編譯時間。
+//! 300 條規則對不同大小 batch 的解碼、求值與編譯時間，以及多執行緒共用引擎的時間。
 //!
 //! 執行 `cargo bench`；結果與解讀見 `docs/BENCHMARK.md`。
 #![allow(missing_docs, clippy::unwrap_used, clippy::panic)]
 
-use std::{hint::black_box, time::Duration};
+use std::{
+    hint::black_box,
+    sync::Barrier,
+    thread,
+    time::{Duration, Instant},
+};
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use prost_reflect::{DescriptorPool, DynamicMessage, prost::Message};
@@ -12,6 +17,7 @@ use serde_json::{Value as Json, json};
 
 const EVENT: &str = "acme.AuditEvent";
 const SIZES: [usize; 4] = [1, 10, 100, 1000];
+const THREADS: [usize; 4] = [1, 2, 4, 8];
 const COUNTRIES: [&str; 5] = ["TW", "JP", "US", "DE", "BR"];
 const KINDS: [&str; 3] = ["LOGIN_OK", "LOGIN_FAIL", "EXPORT"];
 
@@ -137,6 +143,32 @@ fn decode(engine: &Engine, batch: &[Vec<u8>]) -> Vec<DynamicMessage> {
     batch.iter().map(|bytes| rules.decode(EVENT, bytes).unwrap()).collect()
 }
 
+/// `threads` 個執行緒同時執行 `count` 次所需的時間。`prepare` 在各執行緒開始計時之前執行。
+fn on_threads<T, R>(
+    threads: usize,
+    count: u64,
+    prepare: impl Fn() -> T + Sync,
+    run: impl Fn(&T) -> R + Sync,
+) -> Duration {
+    let ready = Barrier::new(threads + 1);
+    thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let input = prepare();
+                ready.wait();
+                for _ in 0..count {
+                    black_box(run(black_box(&input)));
+                }
+                ready.wait();
+            });
+        }
+        ready.wait();
+        let started = Instant::now();
+        ready.wait();
+        started.elapsed()
+    })
+}
+
 fn benchmarks(c: &mut Criterion) {
     let options = EvalOptions::new().now("2026-03-01T12:00:00Z".parse().unwrap());
     let all = engine(mixed());
@@ -152,6 +184,26 @@ fn benchmarks(c: &mut Criterion) {
         });
     }
     group.finish();
+
+    // 所有執行緒共用一個引擎。每秒筆數應該隨執行緒增加，沒有增加就是在互相等待
+    let bytes = encoded(100);
+    for name in ["decode_shared_100", "eval_shared_100"] {
+        let mut group = c.benchmark_group(name);
+        for threads in THREADS {
+            group.throughput(Throughput::Elements(100 * threads as u64));
+            group.bench_function(BenchmarkId::from_parameter(threads), |b| {
+                b.iter_custom(|count| {
+                    let prepare = || decode(&all, &bytes);
+                    if name.starts_with("decode") {
+                        on_threads(threads, count, prepare, |_| decode(&all, &bytes))
+                    } else {
+                        on_threads(threads, count, prepare, |batch| all.eval(batch, &options))
+                    }
+                });
+            });
+        }
+        group.finish();
+    }
 
     // 前一組是整份規則，其餘是其中一部分，用來看時間花在哪裡
     for (name, engine) in [
