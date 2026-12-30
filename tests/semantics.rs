@@ -63,6 +63,7 @@ fn conversion(message: &str) -> Json {
 }
 
 const EPOCH: &str = "1970-01-01T00:00:00Z";
+const NOON: &str = "2026-03-01T12:00:00Z";
 
 /// 三筆：score 是 1、未設定、5；user_id 是 a、b、a。
 fn events() -> Vec<DynamicMessage> {
@@ -553,6 +554,23 @@ fn collections() {
             ("[1, 2, 3].tail(2)", json!([2, 3])),
             ("records.tail(2).map(r, r.user_id)", json!(["b", "a"])),
             ("[records.tail(9).count(), records.tail(0).count()]", json!([3, 0])),
+            // 三筆在 10:00、11:00、11:30；剛好相差 30 分鐘也算在 30 分鐘內
+            ("records.busiest(r, r.ts, 30m).map(r, r.score)", json!([0, 5])),
+            ("records.busiest(r, r.ts, 90m).count()", json!(3)),
+            // 一樣多時取最早的一段
+            ("records.busiest(r, r.ts, 1h).map(r, r.score)", json!([1, 0])),
+            ("records.busiest(r, r.ts, 29m).map(r, r.score)", json!([1])),
+            ("records.busiest(r, r.ts, 0s).count()", json!(1)),
+            ("[now(), now() + 1s, now(), now() + 1s].busiest(0s)", json!([NOON, NOON])),
+            // 依時間找，但結果維持原本的順序
+            (
+                "[now(), now() - 5h, now() + 9m, now() - 9m].busiest(10m).map(t, t - now())",
+                json!(["PT0S", "-PT9M"]),
+            ),
+            (
+                "[now() + 9m, now() - 5h, now(), now() - 1m].busiest(10m).map(t, t - now())",
+                json!(["PT9M", "PT0S", "-PT1M"]),
+            ),
             // 次數多的在前，次數相同時先出現的在前
             ("['c', 'b', 'a', 'b', 'a'].top(2)", json!(["b", "a"])),
             ("['c', 'b', 'a', 'b', 'a'].top(9)", json!(["b", "a", "c"])),
@@ -561,6 +579,7 @@ fn collections() {
             // 執行期才算出的負數
             ("records.top(r, r.user_id, 0 - last.score)", json!([])),
             ("records.tail(0 - last.score).count()", json!(0)),
+            ("records.busiest(r, r.ts, last.ts - now()).count()", json!(0)),
             ("[1, 2][0 - last.score]", json!(0)),
             // 內層看得到外層的參數
             (
@@ -571,6 +590,10 @@ fn collections() {
             ("records.any(r, 1 / r.score == 1)", json!(true)),
             ("records.all(r, 1 / r.score > 1)", json!(false)),
             ("records.count(r, 1 / r.score == 1)", error("division_by_zero")),
+            (
+                "records.busiest(r, from_seconds(int(1 / r.score)), 1h).count()",
+                error("division_by_zero"),
+            ),
             // 總和最後才檢查範圍，與順序無關
             ("[9223372036854775807, 1, -1].sum()", json!(i64::MAX)),
             ("[9223372036854775807, 1].sum()", error("overflow")),
@@ -613,12 +636,13 @@ fn empty_collections() {
             ("prev.max(p, p.user_id)", json!("")),
             ("prev.unique(p, p.user_id)", json!([])),
             ("prev.tail(3).count()", json!(0)),
+            ("prev.busiest(p, p.ts, 1h).count()", json!(0)),
             ("prev.top(p, p.user_id, 3)", json!([])),
         ],
     );
 }
 
-/// `filter`、`first`、`last`、`tail` 與索引保留 record 在 batch 的位置。
+/// `filter`、`first`、`last`、`tail`、`busiest` 與索引保留 record 在 batch 的位置。
 #[test]
 fn evidence_keeps_indexes() {
     let sources = [
@@ -629,6 +653,7 @@ fn evidence_keeps_indexes() {
         ("records.first()", json!([0])),
         ("prev.last()", json!([1])),
         ("records.tail(2)", json!([1, 2])),
+        ("records.busiest(r, r.ts, 30m)", json!([1, 2])),
         ("prev[1]", json!([1])),
         ("prev[5]", json!([])),
         ("[last, prev[0], last]", json!([0, 2])),

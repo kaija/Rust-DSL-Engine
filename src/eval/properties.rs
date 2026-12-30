@@ -82,6 +82,12 @@ impl<'g> Generator<'g> {
         self.one(&["1".into(), "0".into(), "3".into(), format!("{event}.score")])
     }
 
+    /// 時段長度：與 `count` 相同，負數只能來自資料。
+    fn width(&mut self) -> String {
+        let event = self.event(0);
+        self.one(&["1h".into(), "0s".into(), "30d".into(), format!("{event}.elapsed")])
+    }
+
     fn event(&mut self, depth: usize) -> String {
         let mut options = vec!["last".to_owned()];
         options.extend(self.named(&Shape::Event));
@@ -103,7 +109,7 @@ impl<'g> Generator<'g> {
             return self.one(&options);
         }
         let next = depth - 1;
-        match self.pick(5) {
+        match self.pick(6) {
             0 => self.events(0),
             1 => {
                 let list = self.events(next);
@@ -112,6 +118,11 @@ impl<'g> Generator<'g> {
             }
             2 => format!("{}.tail({})", self.events(next), self.count()),
             3 => format!("[last, {}]", self.event(next)),
+            4 => {
+                let list = self.events(next);
+                let body = self.lambda(Shape::Event, |g| g.scalar(&Type::Timestamp, next));
+                format!("{list}.busiest({body}, {})", self.width())
+            }
             _ => {
                 let condition = self.scalar(&Type::Bool, next);
                 format!("({condition} ? {} : {})", self.events(next), self.events(next))
@@ -779,6 +790,39 @@ proptest! {
         let expected = run(test_schema().clone(), &rule, &records, &limits);
         let actual = run(prost_schema(), &rule, &messages, &limits);
         prop_assert_eq!(actual, expected, "{:#?}", rule);
+    }
+
+    /// `busiest`：與「從每一筆開始各數一次」的簡單寫法相同，不受原本順序影響。
+    #[test]
+    fn busiest(
+        seconds in prop::collection::vec(0..40_i64, 1..25),
+        width in 0..15_i64,
+    ) {
+        let batch: Vec<_> = seconds
+            .iter()
+            .map(|&second| Timestamp::from_second(second).unwrap())
+            .map(|ts| TestRecord::new("acme.AuditEvent").with("ts", ts))
+            .collect();
+        let within = |start: i64| -> Vec<usize> {
+            let inside = |index: &usize| (start..=start + width).contains(&seconds[*index]);
+            (0..seconds.len()).filter(inside).collect()
+        };
+        // `max_by_key` 取最後一個，所以從晚到早找，一樣多時得到最早的
+        let expected = (0..40).rev().map(within).max_by_key(Vec::len).unwrap();
+
+        let rule = Rule {
+            id: "r".into(),
+            message: OneOrMany(vec!["acme.AuditEvent".into()]),
+            when: "true".into(),
+            evidence: Some(format!("records.busiest(r, r.ts, {width}s)")),
+            ..Rule::default()
+        };
+        let env = Env::builder().schema(test_schema().clone()).build().unwrap();
+        let rules = compile_rules(&env, &[rule]).unwrap_or_else(|errors| panic!("{errors}"));
+        let batch: Vec<&dyn Record> = batch.iter().map(|record| record as &dyn Record).collect();
+        let now = Timestamp::UNIX_EPOCH;
+        let input = Input { batch: &batch, now, tz: &TimeZone::UTC, limits: &env.limits };
+        prop_assert_eq!(eval_rule(&rules[0], input).unwrap().unwrap().evidence, expected);
     }
 
     /// 分組：與逐筆比較 key 的簡單寫法相同；`evidence` 遞增、不重複且都在組內。

@@ -231,6 +231,9 @@ fn collections() {
         ("records.tail(0).count()", "0"),
         ("records.tail(last.score - 9).count()", "0"),
         ("[1, 2, 3].tail(9223372036854775807)", "[1,2,3]"),
+        // 前兩筆沒有 ts，都讀成 1970 年
+        ("records.busiest(r, r.ts, 1h).map(r, r.score)", "[1,0]"),
+        ("records.filter(r, has(r.ts)).busiest(r, r.ts, 1h).map(r, r.score)", "[5]"),
         // 內層 lambda 用到外層參數
         ("records.count(r, prev.any(p, p.user_id == r.user_id && p.score < r.score))", "1"),
         ("records.spread(r, r.score)", "5.0"),
@@ -267,6 +270,7 @@ fn empty_collections() {
         ("prev.top(p, p.score, 3)", "[]"),
         ("prev.spread(p, p.score)", "0.0"),
         ("prev.tail(3).count()", "0"),
+        ("prev.busiest(p, p.ts, 1h).count()", "0"),
         ("records.count()", "1"),
     ] {
         assert_eq!(evaluate(source, &one, &Limits::default()).unwrap(), expected, "{source}");
@@ -330,6 +334,11 @@ fn limits() {
     assert_eq!(text("lower(\"12345678901\")").unwrap_err(), RuleErrorKind::StringLimit);
 
     let many = vec![event(); 1000];
+    // 步數只隨筆數等比增加
+    let few_steps = Limits { max_steps: 10_000, ..Limits::default() };
+    let busiest = evaluate("records.busiest(r, r.ts, 1h).count()", &many, &few_steps);
+    assert_eq!(busiest.unwrap(), "1000");
+
     let started = Instant::now();
     let nested = "records.any(a, records.any(b, a.score + b.score > 0))";
     let error = evaluate(nested, &many, &Limits::default()).unwrap_err();
@@ -478,6 +487,7 @@ fn evidence_indexes() {
     assert_eq!(evidence("records"), [0, 1, 2]);
     assert_eq!(evidence("prev[1]"), [1]);
     assert_eq!(evidence("records.tail(2)"), [1, 2]);
+    assert_eq!(evidence("records.busiest(r, r.ts, 1h)"), [0, 1]);
     assert_eq!(evidence("prev.filter(p, false).first()"), Vec::<usize>::new());
     assert_eq!(evidence("[]"), Vec::<usize>::new());
 }

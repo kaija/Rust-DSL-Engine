@@ -335,6 +335,7 @@ prev.count(p, p.type == "LOGIN_FAIL")     // 2
 | `min()`、`min(x, 值)`、`max()`、`max(x, 值)` | 最小、最大 | 預設值 |
 | `unique()`、`unique(x, 值)` | 不重複的值，依第一次出現的順序 | 空 |
 | `top(n)`、`top(x, 值, n)` | 出現最多次的 n 個值；一律是 list | 空 |
+| `busiest(時長)`、`busiest(x, 時間, 時長)` | 任一段這麼長的時間內，筆數最多的那些，見[下面](#最密集的一段時間) | 空 |
 
 ```js
 records.any(r, r.geo.country == "JP")                          // true
@@ -372,6 +373,22 @@ let:
 when: last_three.count() == 3 && last_three.all(r, r.type == "LOGIN_FAIL")
 evidence: last_three
 ```
+
+### 最密集的一段時間
+
+`busiest(x, 時間, 時長)` 找出筆數最多的一段時間，傳回那段時間內的每一筆。後面接 `count()` 就是「任一小時內最多幾次」：
+
+```js
+records.busiest(r, r.ts, 1h).count()                           // 4
+records.busiest(r, r.ts, 10m).map(r, r.type)                   // ["LOGIN_OK", "LOGIN_FAIL"]
+records.busiest(r, r.ts, 1h).unique(r, r.user_id)              // ["bob", "amy"]
+records.map(r, r.ts).busiest(5m)                               // ["2026-03-01T11:45:00Z", "2026-03-01T11:50:00Z"]
+```
+
+- 時段可以從任何時間開始，不必是整點；剛好相差一小時也算在 `1h` 內。
+- 有好幾段一樣多時，取最早的一段。第二行的 11:10 與 11:20 是一段，11:45 與 11:50 也是一段，所以得到前者。
+- 比的是筆數。`unique` 接在後面，算的是那段時間裡有幾個不重複的值。
+- 沒有時間的資料會被當成同一個時間（1970 年），可能反而變成最密集的一段。時間可能沒設定時，先用 `filter(r, has(r.ts))` 排除。
 
 ### 內層的集合
 
@@ -641,6 +658,25 @@ emit:
 ```
 
 `prev.count() >= 3` 避免只有一兩筆紀錄時就下判斷，也確保平均不是「沒有資料」的 0。如果過去的金額可能全是 0，再加上 `average > 0`，否則 `ratio` 會除以 0。
+
+**和自己平常最忙的一小時比較**
+
+```yaml
+id: unusual-export-burst
+message: acme.AuditEvent
+group_by: msg.user_id
+let:
+  exports: records.filter(r, r.type == "EXPORT")
+  usual: exports.filter(r, r.ts < now() - 1d).busiest(r, r.ts, 1h).count()
+  burst: exports.filter(r, r.ts >= now() - 1d).busiest(r, r.ts, 1h)
+when: last.type == "EXPORT" && burst.count() >= 50 && burst.count() > usual * 3
+emit:
+  exported: burst.count()
+  usual_peak: usual
+evidence: burst
+```
+
+`burst.count() >= 50` 避免平常很少匯出的人，只多匯出幾次就命中。
 
 **和上一次相比有變化**
 

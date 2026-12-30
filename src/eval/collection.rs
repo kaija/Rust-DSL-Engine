@@ -5,7 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 
 use super::{Evaluator, Fault, Tracer, ops};
 use crate::{
@@ -91,6 +91,12 @@ impl<'a, T: Tracer> Evaluator<'a, T> {
                 let position = length.saturating_sub(size(&extra, span)?);
                 let values = self.results(Cursor { position, ..items })?;
                 Ok(Value::List(ListRef::from_values(values)))
+            }
+            CollectOp::Busiest => {
+                let [Value::Duration(width)] = extra[..] else {
+                    return Err(Fault::mismatch(span));
+                };
+                Ok(Value::List(ListRef::from_values(self.busiest(items, width)?)))
             }
             CollectOp::Custom { aggregate, ret } => {
                 let mut items = items;
@@ -199,6 +205,39 @@ impl<'a, T: Tracer> Evaluator<'a, T> {
         counts.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
         let values: Vec<_> = counts.into_iter().take(limit).map(|(value, _)| value).collect();
         Ok(Value::List(ListRef::from_values(values)))
+    }
+
+    /// 頭尾相差不超過 `width` 的時段中，元素最多的那一段；一樣多時取最早的。
+    /// 維持原本的順序。`width` 是負數時，沒有任何元素符合。
+    fn busiest(
+        &mut self,
+        mut items: Cursor<'a>,
+        width: SignedDuration,
+    ) -> Result<Vec<Value<'a>>, Fault> {
+        let mut elements: Vec<(Timestamp, Value<'a>)> = Vec::new();
+        while let Some(item) = self.next(&mut items)? {
+            let Value::Timestamp(time) = item.result else {
+                return Err(Fault::mismatch(items.span));
+            };
+            elements.push((time, item.element));
+        }
+        let mut times: Vec<_> = elements.iter().map(|(time, _)| *time).collect();
+        times.sort_unstable();
+
+        let mut best: &[Timestamp] = &[];
+        let mut start = 0;
+        for (end, time) in times.iter().enumerate() {
+            while start <= end && time.duration_since(times[start]) > width {
+                start += 1;
+            }
+            if end + 1 - start > best.len() {
+                best = &times[start..=end];
+            }
+        }
+        let (Some(first), Some(last)) = (best.first(), best.last()) else { return Ok(Vec::new()) };
+        // 時間相同的元素一定都在同一段，所以只看時間就能挑出來
+        elements.retain(|(time, _)| (first..=last).contains(&time));
+        Ok(elements.into_iter().map(|(_, element)| element).collect())
     }
 }
 

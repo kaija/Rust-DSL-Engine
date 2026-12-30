@@ -40,6 +40,10 @@ fn form(name: &str) -> Option<Form> {
         "unique" => (CollectOp::Unique, true, true, 0, "`xs.unique()` 或 `xs.unique(x, 值)`"),
         "top" => (CollectOp::Top, true, true, 1, "`xs.top(n)` 或 `xs.top(x, 值, n)`"),
         "tail" => (CollectOp::Tail, true, false, 1, "`xs.tail(n)`"),
+        "busiest" => {
+            let usage = "`xs.busiest(時長)` 或 `xs.busiest(x, 時間, 時長)`";
+            (CollectOp::Busiest, true, true, 1, usage)
+        }
         _ => return None,
     };
     Some(Form { op, direct, lambda, extra, usage })
@@ -79,7 +83,7 @@ impl Checker<'_> {
         let ty = match form.op {
             CollectOp::Count => Ty::Int,
             CollectOp::Any | CollectOp::All => Ty::Bool,
-            CollectOp::Filter | CollectOp::Tail => receiver.ty.clone(),
+            CollectOp::Filter | CollectOp::Tail | CollectOp::Busiest => receiver.ty.clone(),
             CollectOp::Map | CollectOp::Unique | CollectOp::Top => Ty::list(item.clone()),
             CollectOp::First | CollectOp::Last => elem.clone(),
             CollectOp::Avg if item != Ty::Duration && !item.is_unknown() => Ty::Float,
@@ -101,6 +105,7 @@ impl Checker<'_> {
             CollectOp::Min | CollectOp::Max => {
                 item.is_ordered().then_some(()).ok_or("數值、string、timestamp 或 duration")
             }
+            CollectOp::Busiest => (item == Ty::Timestamp).then_some(()).ok_or("timestamp"),
             CollectOp::Unique | CollectOp::Top => item.is_scalar().then_some(()).ok_or("純量"),
             CollectOp::Map if item == Ty::list(Ty::Undetermined) => Err("型別明確的值"),
             _ => Ok(()),
@@ -117,14 +122,23 @@ impl Checker<'_> {
             return self.fail(ast, diag);
         }
 
-        let place = format!("`{}` 的個數", name.text);
+        let (extra_ty, noun) = match form.op {
+            CollectOp::Busiest => (Ty::Duration, "時長"),
+            _ => (Ty::Int, "個數"),
+        };
+        let place = format!("`{}` 的{noun}", name.text);
         let mut checked_extra = Vec::with_capacity(extra.len());
         for node in extra {
-            if matches!(node.kind, Kind::Const(Value::Int(..0))) {
-                let diag = Diag::new(ErrorCode::E008, node.span, "個數不可以是負數");
-                return self.fail(ast, diag);
+            let is_negative = match &node.kind {
+                Kind::Const(Value::Int(size)) => *size < 0,
+                Kind::Const(Value::Duration(width)) => width.is_negative(),
+                _ => false,
+            };
+            if is_negative && node.ty == extra_ty {
+                let message = format!("{noun}不可以是負數");
+                return self.fail(ast, Diag::new(ErrorCode::E008, node.span, message));
             }
-            let Some(node) = self.expect(node, &Ty::Int, &place) else {
+            let Some(node) = self.expect(node, &extra_ty, &place) else {
                 return self.unresolved(ast, ty);
             };
             checked_extra.push(node);

@@ -245,6 +245,7 @@ pub(crate) enum CollectOp {
     Unique,
     Top,
     Tail,
+    Busiest,
     Custom { aggregate: Opaque<dyn DynAggregate>, ret: Type },
 }
 

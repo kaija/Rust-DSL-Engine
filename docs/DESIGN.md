@@ -82,6 +82,7 @@ protorule 是一個 Rust library crate。它把文字規則編譯成經過型別
 | D27 | explain 區分「錯誤在這裡」與「內層出錯」，標出讀成預設值的缺欄位，決定 `any`／`all` 結果的元素一定列出 | 這些是查規則為什麼命中或沒命中時最需要的資訊 |
 | D28 | 只由 crate 產生的公開 struct 都是 `#[non_exhaustive]`；`CallCx` 另外提供 `CallCx::new` | 之後加欄位不算破壞相容；自訂函數仍然可以單獨測試。`Rule` 由使用者建立，所以維持可以直接寫 |
 | D29 | 使用者文件的規則與運算式都由 `tests/docs.rs` 執行 | 文件的範例最容易過時，也最常被照抄 |
+| D30 | 集合方法 `busiest(x, 時間, 時長)` 傳回最密集的那一段，而不是只傳回次數 | 原本要拿每一筆和其他每一筆比較，數百筆就超過步數上限；傳回 list 才能接著計算不重複的值，或當成 `evidence` |
 
 ---
 
@@ -413,13 +414,15 @@ proto2 有自訂預設值的欄位，用它自訂的值。
 | `unique` | `xs.unique()` | `xs.unique(x, 值)` | list&lt;K&gt;，依首次出現順序 | 空 |
 | `tail` | `xs.tail(n)` | | list&lt;T&gt;，最後 n 個，維持原順序；不足 n 個時全部 | 空 |
 | `top` | `xs.top(n)` | `xs.top(x, 值, n)` | list&lt;K&gt;，依次數遞減，同次數依首次出現 | 空 |
+| `busiest` | `xs.busiest(時長)` | `xs.busiest(x, 時間, 時長)` | list&lt;T&gt;，任一段這麼長的時間內元素最多的那些，維持原順序 | 空 |
 
 - `xs[i]`：索引從 0 開始；負的常數索引是編譯錯誤，執行期超出範圍讀預設值。
 - `any`、`all` 會提早結束。
 - 整數 `sum` 用 i128 累加，最後才檢查範圍，結果不受順序影響。
 - `min`、`max` 略過 NaN，全部都是 NaN 時視為空集合。`top` 與 `tail` 的個數是負數常數時為 E008，執行期算出負數時視為 0。`unique`、`top` 把 `-0.0` 與 `0.0` 視為相同、所有 NaN 視為相同，且只接受純量（含 float）。
 - `all` 在空集合為 true，所以「最後三筆都失敗」要連個數一起檢查：`last_three.count() == 3 && last_three.all(r, …)`。
-- `filter`、`first`、`last`、`tail`、`xs[i]` 保留 record 的 batch 索引，可以用在 `evidence`。
+- `busiest` 的時段頭尾都算，也就是最早與最晚相差不超過時長；一樣多時取最早的一段。先依時間排序再找，因此不受傳入順序影響，步數只隨元素個數等比增加。時長是負數常數時為 E008，執行期算出負數時結果是空的。沒有時間的元素與其他函數一樣讀成 1970 年，會被當成同一個時間。
+- `filter`、`first`、`last`、`tail`、`busiest`、`xs[i]` 保留 record 的 batch 索引，可以用在 `evidence`。
 
 ---
 

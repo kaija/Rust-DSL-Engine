@@ -6,9 +6,9 @@ use super::{Aggregate, DynAggregate, Function, Overload, Signature, builtin};
 use crate::{env::EnvError, schema::Type, syntax::is_free_identifier};
 
 /// 集合方法，由檢查器與求值器直接處理。
-pub(crate) const COLLECTION_METHODS: [&str; 14] = [
+pub(crate) const COLLECTION_METHODS: [&str; 15] = [
     "count", "any", "all", "filter", "map", "first", "last", "sum", "avg", "min", "max", "unique",
-    "top", "tail",
+    "top", "tail", "busiest",
 ];
 
 /// 需要泛型或接受 enum 的函數，由檢查器與求值器直接處理。
